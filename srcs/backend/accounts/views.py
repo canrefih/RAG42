@@ -3,10 +3,17 @@ from django.views.decorators.http import require_safe, require_POST
 from django.urls import reverse
 from .oauth import oauth
 from .models import User
-from django.contrib.auth import login, logout
+from django.contrib.auth import login, logout, authenticate
 from django.shortcuts import redirect
 from authlib.integrations.base_client import OAuthError
 from django.views.decorators.csrf import ensure_csrf_cookie
+import json
+from django.core.validators import validate_email
+from django.core.exceptions import ValidationError
+from django.contrib.auth.password_validation import validate_password
+
+
+
 
 # Create your views here.
 
@@ -37,13 +44,24 @@ def oidc_callback(request):
     claims = token["userinfo"]
     oid = claims["oid"]
     user = User.objects.filter(microsoft_oid=oid).first()
+    if request.user.is_authenticated:
+        if user is not None and user != request.user:
+            return redirect("/?link_error=oid_taken")
+        request.user.microsoft_oid=claims.get("oid")
+        request.user.save()
+        return redirect("/?link=ok")
+    email = claims.get("email")
     if user is None:
-        user = User.objects.create_user(
+        if email and User.objects.filter(email=email).exists(): #skip case if no microsoft mail is given and get double ""
+            return redirect("/?login_error=email_taken")
+        else:
+            user = User(
             username=oid,
-            email=claims.get("email", ""),
+            email=email,
             microsoft_oid=oid,
             microsoft_tid=claims.get("tid"),
-        )
+            )
+            user.set_unusable_password()
     user.first_name = claims.get("given_name", "")
     user.last_name = claims.get("family_name", "")
     user.save()
@@ -56,3 +74,40 @@ def oidc_logout(request):
     return JsonResponse({"authenticated": False})
 
 
+@require_POST
+def register(request):
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    email = data.get("email")
+    password = data.get("password")
+    try:
+        validate_email(email)
+    except ValidationError:
+        return JsonResponse({"error": "invalid email"}, status=400)
+    if User.objects.filter(email=email).exists():
+        return JsonResponse({"error": "email already used"}, status=409)
+    if not password:
+        return JsonResponse({"error": "password required"}, status=400)
+    try:
+        validate_password(password, user=User(email=email))
+    except ValidationError as error:
+        return JsonResponse({"error": "weak password", "details": error.messages}, status=400)
+    user = User.objects.create_user(username=email, email=email, password=password)
+    return JsonResponse({"email": user.email}, status=201)
+
+
+@require_POST
+def password_login(request):
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    email = data.get("email")
+    password = data.get("password")
+    user = authenticate(request, username=email, password=password)
+    if user is None:
+        return JsonResponse({"error": "Invalid mail or password"}, status=401)
+    login(request, user)
+    return JsonResponse({"authenticated": True},status=200)

@@ -50,3 +50,10 @@ OIDC_METADATA_URL = os.environ.get("OIDC_METADATA_URL", "")
 SECURE_COOKIES = os.environ.get("DJANGO_SECURE_COOKIES", "False") == "True"
 SESSION_COOKIE_SECURE = SECURE_COOKIES
 CSRF_COOKIE_SECURE = SECURE_COOKIES
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"}, #MDP to near form username
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"}, #mdp to short
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},#mdp to easy to find
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"}, # unique password with numbers
+]
+

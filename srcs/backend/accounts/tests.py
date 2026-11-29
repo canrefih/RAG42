@@ -17,6 +17,25 @@ faux_jeton = {
     },
 }
 
+# Microsoft does not always send an email: these tokens have NO "email" key
+jeton_sans_email_1 = {
+    "userinfo": {
+        "given_name": "Bob",
+        "family_name": "Martin",
+        "oid": "33333333-3333-3333-3333-333333333333",
+        "tid": "22222222-2222-2222-2222-222222222222",
+    },
+}
+
+jeton_sans_email_2 = {
+    "userinfo": {
+        "given_name": "Carla",
+        "family_name": "Rossi",
+        "oid": "44444444-4444-4444-4444-444444444444",
+        "tid": "22222222-2222-2222-2222-222222222222",
+    },
+}
+
 document_restreint = {
     "access_scope": "restricted",
     "owner": "bob",
@@ -65,6 +84,7 @@ class MeViewTests(TestCase):
         response = self.client.get("/api/me/")
         self.assertIn("csrftoken", response.cookies)
 
+
 class LogoutViewTests(TestCase):
     def test_logout(self):
         user = User.objects.create_user(username="anto", password="1234mdp")
@@ -96,8 +116,6 @@ class LogoutViewTests(TestCase):
             headers={"X-CSRFToken": token}
         )
         self.assertEqual(response.status_code, 200)
-
-
 
 
 class CallbackViewTests(TestCase):
@@ -164,3 +182,203 @@ class CanReadTest(SimpleTestCase):
             readable_documents(documents, "alice", ["sales"]),
             [document_all, document_sales],
         )
+
+
+class RegisterViwesTests(TestCase):
+    def test_create_user_with_password(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            data={"email": "alice@test.ch", "password": "Lausanne-Velo-42!"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(email="alice@test.ch")
+        self.assertNotEqual(user.password, "Lausanne-Velo-42!")
+        self.assertTrue(user.password.startswith("pbkdf2_sha256$"))
+        self.assertTrue(user.check_password("Lausanne-Velo-42!"))
+
+    def test_create_user_with_weak_password(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            data={"email": "alice@test.ch", "password": "12345678"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("This password is entirely numeric.", response.json()["details"])
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_create_user_with_username_password(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            data={"email": "alice@test.ch", "password": "alice1234"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("The password is too similar to the email.", response.json()["details"])
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_create_user_with_not_email(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            data={"email": "alice@test", "password": "Lausanne-Velo-42!"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_create_user_with_already_mail_use(self):
+        User.objects.create_user(username="alice@test.ch", email="alice@test.ch", password="x")
+        response = self.client.post(
+            "/api/auth/register/",
+            data={"email": "alice@test.ch", "password": "Lausanne-Velo-42!"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(User.objects.count(), 1)
+
+    def test_create_user_with_invalid_json(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            data="pas du json",
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_create_user_without_password(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            data={"email": "alice@test.ch"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(User.objects.count(), 0)
+
+
+class PasswordLoginViewsTest(TestCase):
+    def test_connect_with_email(self):
+        User.objects.create_user(username="alice@test.ch", email="alice@test.ch", password="Lausanne-Velo-42!")
+        response = self.client.post(
+            "/api/auth/password_login/",
+            data={"email":"alice@test.ch", "password": "Lausanne-Velo-42!"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        response = self.client.get("/api/me/")
+        self.assertTrue(response.json()["authenticated"])
+
+    def test_connect_with_wrong_email(self):
+        User.objects.create_user(username="alice@test.ch", email="alice@test.ch", password="Lausanne-Velo-42!")
+        response = self.client.post(
+            "/api/auth/password_login/",
+            data={"email":"ali@test.ch", "password": "Lausanne-Velo-42!"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 401)
+        response = self.client.get("/api/me/")
+        self.assertFalse(response.json()["authenticated"])
+
+    def test_connect_with_wrong_password(self):
+        User.objects.create_user(username="alice@test.ch", email="alice@test.ch", password="Lausanne-Velo-42!")
+        response = self.client.post(
+            "/api/auth/password_login/",
+            data={"email":"alice@test.ch", "password": "Lausanne-Velo-4"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 401)
+        response = self.client.get("/api/me/")
+        self.assertFalse(response.json()["authenticated"])
+
+
+class ConnectMicrosoft(TestCase):
+
+    @patch("accounts.views.oauth.oidc.authorize_access_token")
+    def test_connect_microsoft_with_email_login_in_db(self, fake_authorize):
+        User.objects.create_user(
+        username="anto",
+        email="anto@example.com",
+        )
+        fake_authorize.return_value = faux_jeton
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/?login_error=email_taken")
+        self.assertEqual(User.objects.count(), 1)
+
+    @patch("accounts.views.oauth.oidc.authorize_access_token")
+    def test_empty_email_user_does_not_block_microsoft_user(self, fake_authorize):
+        User.objects.create_user(
+            username="anto",
+            email="",
+        )
+        fake_authorize.return_value = faux_jeton
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/")
+        self.assertEqual(User.objects.count(), 2)
+        self.assertEqual(User.objects.get(microsoft_oid=faux_jeton["userinfo"]["oid"]).email, "anto@example.com")
+
+    @patch("accounts.views.oauth.oidc.authorize_access_token")
+    def test_two_microsoft_users_without_email(self, fake_authorize):
+        fake_authorize.return_value = jeton_sans_email_1
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response["Location"], "/")
+        self.client.logout()
+        fake_authorize.return_value = jeton_sans_email_2
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response["Location"], "/")
+        self.assertEqual(User.objects.count(), 2)
+        # stored as NULL (None), not as "" which would break unique=True
+        self.assertIsNone(User.objects.get(microsoft_oid=jeton_sans_email_1["userinfo"]["oid"]).email)
+
+class LinkMicrosoftTests(TestCase):
+    # Case B: someone ALREADY logged in (email + password) clicks "Link my Microsoft account".
+
+    @patch("accounts.views.oauth.oidc.authorize_access_token")
+    def test_link_microsoft_to_logged_in_user(self, fake_authorize):
+        alice = User.objects.create_user(
+            username="alice@test.ch",
+            email="alice@test.ch",
+            password="Lausanne-Velo-42!",
+        )
+        self.client.force_login(alice)
+        fake_authorize.return_value = faux_jeton
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response["Location"], "/?link=ok")
+        self.assertEqual(User.objects.count(), 1)
+        alice.refresh_from_db()
+        self.assertEqual(str(alice.microsoft_oid), faux_jeton["userinfo"]["oid"])
+
+    @patch("accounts.views.oauth.oidc.authorize_access_token")
+    def test_link_refused_if_oid_belongs_to_other_user(self, fake_authorize):
+        User.objects.create_user(
+            username="bob",
+            microsoft_oid=faux_jeton["userinfo"]["oid"],
+        )
+        alice = User.objects.create_user(
+            username="alice@test.ch",
+            email="alice@test.ch",
+            password="Lausanne-Velo-42!",
+        )
+        self.client.force_login(alice)
+        fake_authorize.return_value = faux_jeton
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response["Location"], "/?link_error=oid_taken")
+        alice.refresh_from_db()
+        self.assertIsNone(alice.microsoft_oid)
+        self.assertEqual(User.objects.count(), 2)
+
+    @patch("accounts.views.oauth.oidc.authorize_access_token")
+    def test_link_same_account_twice(self, fake_authorize):
+        alice = User.objects.create_user(
+            username="alice@test.ch",
+            email="alice@test.ch",
+            password="Lausanne-Velo-42!",
+            microsoft_oid=faux_jeton["userinfo"]["oid"],
+        )
+        self.client.force_login(alice)
+        fake_authorize.return_value = faux_jeton
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response["Location"], "/?link=ok")
+        self.assertEqual(User.objects.count(), 1)
+        alice.refresh_from_db()
+        self.assertEqual(str(alice.microsoft_oid), faux_jeton["userinfo"]["oid"])
