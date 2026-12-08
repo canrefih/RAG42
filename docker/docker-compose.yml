@@ -125,6 +125,11 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-rag42}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in docker/.env}
       RAG_URL: http://rag:8000
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-False}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY in docker/.env}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_METADATA_URL: ${OIDC_METADATA_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
