@@ -1,5 +1,5 @@
 from django.test import TestCase
-from .models import User
+from .models import User, Company
 from unittest.mock import patch
 from django.test import Client, SimpleTestCase
 from .permissions import can_read, readable_documents
@@ -33,6 +33,16 @@ jeton_sans_email_2 = {
         "family_name": "Rossi",
         "oid": "44444444-4444-4444-4444-444444444444",
         "tid": "22222222-2222-2222-2222-222222222222",
+    },
+}
+
+jeton_autre_entreprise = {
+    "userinfo": {
+        "given_name": "Titoine",
+        "family_name": "Sbaraglione",
+        "oid": "55555555-5555-5555-5555-555555555555",
+        "tid": "99999999-9999-9999-9999-999999999999",
+        "email": "anto@example.com",
     },
 }
 
@@ -119,6 +129,8 @@ class LogoutViewTests(TestCase):
 
 
 class CallbackViewTests(TestCase):
+    def setUp(self):
+        Company.objects.create(name="RAG42", tenant_id="22222222-2222-2222-2222-222222222222")
     def test_cancelled_login(self):
         response = self.client.get("/api/auth/callback/?error=access_denied")
         self.assertEqual(response.status_code, 302)
@@ -147,6 +159,13 @@ class CallbackViewTests(TestCase):
         response = self.client.get("/api/me/")
         self.assertEqual(response.json()["username"], "anto")
         self.assertEqual(response.json()["name"], "Antoine Lubrano")
+
+    @patch("accounts.views.oauth.oidc.authorize_access_token")
+    def test_wrong_tenant_refused(self, fake_authorize):
+        fake_authorize.return_value = jeton_autre_entreprise
+        response = self.client.get("/api/auth/callback/")
+        self.assertEqual(response["Location"], "/?login_error=wrong_tenant")
+        self.assertEqual(User.objects.count(), 0)
 
 
 class CanReadTest(SimpleTestCase):
@@ -254,6 +273,18 @@ class RegisterViwesTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(User.objects.count(), 0)
 
+    def test_register_cant_choose_role(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            data={"email": "alice@test.ch", "password": "Lausanne-Velo-42!", "role":"employee", "is_admin":True},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(email="alice@test.ch")
+        self.assertEqual(user.role, "pending")
+        self.assertEqual(user.is_admin, False)
+
+
 
 class PasswordLoginViewsTest(TestCase):
     def test_connect_with_email(self):
@@ -291,7 +322,8 @@ class PasswordLoginViewsTest(TestCase):
 
 
 class ConnectMicrosoft(TestCase):
-
+    def setUp(self):
+        Company.objects.create(name="RAG42", tenant_id="22222222-2222-2222-2222-222222222222")
     @patch("accounts.views.oauth.oidc.authorize_access_token")
     def test_connect_microsoft_with_email_login_in_db(self, fake_authorize):
         User.objects.create_user(
@@ -327,10 +359,11 @@ class ConnectMicrosoft(TestCase):
         response = self.client.get("/api/auth/callback/")
         self.assertEqual(response["Location"], "/")
         self.assertEqual(User.objects.count(), 2)
-        # stored as NULL (None), not as "" which would break unique=True
         self.assertIsNone(User.objects.get(microsoft_oid=jeton_sans_email_1["userinfo"]["oid"]).email)
 
 class LinkMicrosoftTests(TestCase):
+    def setUp(self):
+        Company.objects.create(name="RAG42", tenant_id="22222222-2222-2222-2222-222222222222")
     # Case B: someone ALREADY logged in (email + password) clicks "Link my Microsoft account".
 
     @patch("accounts.views.oauth.oidc.authorize_access_token")

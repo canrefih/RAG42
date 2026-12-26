@@ -2,7 +2,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_safe, require_POST
 from django.urls import reverse
 from .oauth import oauth
-from .models import User
+from .models import User, Company
 from django.contrib.auth import login, logout, authenticate
 from django.shortcuts import redirect
 from authlib.integrations.base_client import OAuthError
@@ -44,7 +44,10 @@ def oidc_callback(request):
     claims = token["userinfo"]
     oid = claims["oid"]
     tid = claims.get("tid") # .get: missing claim -> None -> refused below, no crash
-    expected_tid = None # TODO: replace with the tenant_id stored in Company once the model exists
+    company = Company.objects.first()
+    expected_tid = None
+    if company is not None:
+        expected_tid = str(company.tenant_id)
     if tid is None or expected_tid is None or tid.lower() != expected_tid.lower():
         return redirect("/?login_error=wrong_tenant") # fail closed: no company configured = nobody gets in
     user = User.objects.filter(microsoft_oid=oid).first()
