@@ -50,12 +50,14 @@ document_restreint = {
     "access_scope": "restricted",
     "owner": "bob",
     "allowed": ["engineering", "george"],
+    "min_level": 1,
 }
 
 document_all = {
     "access_scope": "all",
     "owner": "bob",
     "allowed": [],
+    "min_level": 1,
 }
 
 
@@ -63,14 +65,22 @@ document_engineering = {
     "access_scope": "restricted",
     "owner": "bob",
     "allowed": ["engineering"],
+    "min_level": 1,
 }
 
 document_sales = {
     "access_scope": "restricted",
     "owner": "bob",
     "allowed": ["sales"],
+    "min_level": 1,
 }
 
+document_rh = {
+    "access_scope": "restricted",
+    "owner": "bob",
+    "allowed": ["rh"],
+    "min_level": 2,
+}
 
 class MeViewTests(TestCase):
     def test_anonymous_user(self):
@@ -170,49 +180,67 @@ class CallbackViewTests(TestCase):
 
 class CanReadTest(SimpleTestCase):
     def test_owner_can_read(self):
-        self.assertEqual(can_read(document_restreint, "bob", [], User.Role.EMPLOYEE), True)
+        self.assertEqual(can_read(document_restreint, "bob", [], User.Role.EMPLOYEE, User.Level.MEMBER), True)
 
     def test_scope_restricted(self):
-        self.assertEqual(can_read(document_restreint, "alice", [], User.Role.EMPLOYEE), False)
+        self.assertEqual(can_read(document_restreint, "alice", [], User.Role.EMPLOYEE, User.Level.MEMBER), False)
 
     def test_allowed_can_read(self):
-        self.assertEqual(can_read(document_restreint, "anto", ["engineering"], User.Role.EMPLOYEE), True)
+        self.assertEqual(can_read(document_restreint, "anto", ["engineering"], User.Role.EMPLOYEE, User.Level.MEMBER), True)
 
     def test_allowed_restricted(self):
-        self.assertEqual(can_read(document_restreint, "george", ["RH"], User.Role.EMPLOYEE), True)
+        self.assertEqual(can_read(document_restreint, "george", ["RH"], User.Role.EMPLOYEE, User.Level.MEMBER), True)
 
     def test_document_for_all(self):
-        document_public = {"access_scope": "all", "owner": "bob", "allowed": []}
-        self.assertEqual(can_read(document_public, "Marie", [], User.Role.EMPLOYEE), True)
+        document_public = {"access_scope": "all", "owner": "bob", "allowed": [], "min_level": 1}
+        self.assertEqual(can_read(document_public, "Marie", [], User.Role.EMPLOYEE, User.Level.MEMBER), True)
 
     def test_multiple_department(self):
-        self.assertEqual(can_read(document_restreint, "julie", ["RH", "engineering"], User.Role.EMPLOYEE), True)
+        self.assertEqual(can_read(document_restreint, "julie", ["RH", "engineering"], User.Role.EMPLOYEE, User.Level.MEMBER), True)
 
     def test_documents_engineering(self):
         documents = [document_all, document_sales, document_engineering]
         self.assertEqual(
-            readable_documents(documents, "alice", ["engineering"], User.Role.EMPLOYEE),
+            readable_documents(documents, "alice", ["engineering"], User.Role.EMPLOYEE, User.Level.MEMBER),
             [document_all, document_engineering],
         )
 
     def test_documents_sales(self):
         documents = [document_all, document_sales, document_engineering]
         self.assertEqual(
-            readable_documents(documents, "alice", ["sales"], User.Role.EMPLOYEE),
+            readable_documents(documents, "alice", ["sales"], User.Role.EMPLOYEE, User.Level.MEMBER),
             [document_all, document_sales],
         )
 
     def test_pending_cannot_read_all(self):
-        self.assertEqual(can_read(document_all, "alice", [], User.Role.PENDING), False)
+        self.assertEqual(can_read(document_all, "alice", [], User.Role.PENDING, User.Level.MEMBER), False)
 
     def test_guest_cannot_read_all(self):
-        self.assertEqual(can_read(document_all, "alice", [], User.Role.GUEST), False)
+        self.assertEqual(can_read(document_all, "alice", [], User.Role.GUEST, User.Level.MEMBER), False)
 
     def test_guest_can_read_shared(self):
-        self.assertEqual(can_read(document_restreint, "george", [], User.Role.GUEST), True)
+        self.assertEqual(can_read(document_restreint, "george", [], User.Role.GUEST, User.Level.MEMBER), True)
 
-    def test_guest_cannot_read_departement(self):
-        self.assertEqual(can_read(document_engineering, "alice", ["engineering"], User.Role.GUEST), False)
+    def test_guest_can_read_departement(self):
+        self.assertEqual(can_read(document_engineering, "alice", ["engineering"], User.Role.GUEST, User.Level.MEMBER), True)
+
+    def test_member_cannot_read_manager_document(self):
+        self.assertEqual(can_read(document_rh, "alice", ["rh"], User.Role.EMPLOYEE, User.Level.MEMBER), False)
+
+    def test_manager_can_read_manager_document(self):
+        self.assertEqual(can_read(document_rh, "alice", ["rh"], User.Role.EMPLOYEE, User.Level.MANAGER), True)
+
+    def test_direction_can_everything(self):
+        self.assertEqual(can_read(document_rh, "big-boss", [], User.Role.EMPLOYEE, User.Level.DIRECTION), True)
+
+    def test_pending_cannot_read_departement(self):
+        self.assertEqual(can_read(document_engineering, "alice", ["engineering"], User.Role.PENDING, User.Level.MEMBER), False)
+
+    def test_guest_direction_cannot_read_everything(self):
+        self.assertEqual(can_read(document_rh, "alice", [], User.Role.GUEST, User.Level.DIRECTION), False)
+
+    def test_manager_cannot_read_other_departement(self):
+        self.assertEqual(can_read(document_rh, "alice", ["sales"], User.Role.EMPLOYEE, User.Level.MANAGER), False)
 
 
 class RegisterViwesTests(TestCase):
