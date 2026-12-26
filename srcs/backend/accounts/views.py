@@ -43,11 +43,16 @@ def oidc_callback(request):
         return redirect("/?login_error=1")
     claims = token["userinfo"]
     oid = claims["oid"]
+    tid = claims.get("tid") # .get: missing claim -> None -> refused below, no crash
+    expected_tid = None # TODO: replace with the tenant_id stored in Company once the model exists
+    if tid is None or expected_tid is None or tid.lower() != expected_tid.lower():
+        return redirect("/?login_error=wrong_tenant") # fail closed: no company configured = nobody gets in
     user = User.objects.filter(microsoft_oid=oid).first()
     if request.user.is_authenticated:
         if user is not None and user != request.user:
             return redirect("/?link_error=oid_taken")
-        request.user.microsoft_oid=claims.get("oid")
+        request.user.microsoft_oid = oid
+        request.user.microsoft_tid = tid
         request.user.save()
         return redirect("/?link=ok")
     email = claims.get("email")
@@ -59,7 +64,7 @@ def oidc_callback(request):
             username=oid,
             email=email,
             microsoft_oid=oid,
-            microsoft_tid=claims.get("tid"),
+            microsoft_tid=tid,
             )
             user.set_unusable_password()
     user.first_name = claims.get("given_name", "")
