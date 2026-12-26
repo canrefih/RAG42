@@ -1,5 +1,5 @@
 from django.test import TestCase
-from .models import User, Company
+from .models import User, Company, AbstractUser
 from unittest.mock import patch
 from django.test import Client, SimpleTestCase
 from .permissions import can_read, readable_documents
@@ -455,3 +455,24 @@ class LinkMicrosoftTests(TestCase):
         self.assertEqual(User.objects.count(), 1)
         alice.refresh_from_db()
         self.assertEqual(str(alice.microsoft_oid), faux_jeton["userinfo"]["oid"])
+
+
+class AdminUpdateUserTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(username="marc", email="marc@test.com", role=User.Role.EMPLOYEE, is_admin=True)
+        self.julie = User.objects.create_user(username="julie", email="julie@test.com", role=User.Role.EMPLOYEE)
+        self.url = f"/api/admin/users/{self.julie.id}/"
+
+    def test_anonymous_is_refused(self):
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, 401)
+
+    def test_non_admin_is_refused(self):
+        self.client.force_login(self.julie)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_is_allow(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url)
+        self.assertEqual(response.status_code, 200)

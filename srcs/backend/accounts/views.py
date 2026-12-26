@@ -119,3 +119,17 @@ def password_login(request):
         return JsonResponse({"error": "Invalid mail or password"}, status=401)
     login(request, user)
     return JsonResponse({"authenticated": True},status=200)
+
+
+@require_POST
+def admin_update_user(request, user_id):
+    if not request.user.is_authenticated:
+        return JsonResponse({"authenticated" : False,
+                             "error" : "not authenticated"},
+                             status=401)
+    if not request.user.is_admin:
+        return JsonResponse({"authenticated" : True,
+                             "error" : "admin only"},
+                             status=403)
+    return JsonResponse({"user_id" : user_id}) #TODO See if lock are ok or not
+
