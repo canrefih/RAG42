@@ -170,37 +170,49 @@ class CallbackViewTests(TestCase):
 
 class CanReadTest(SimpleTestCase):
     def test_owner_can_read(self):
-        self.assertEqual(can_read(document_restreint, "bob", []), True)
+        self.assertEqual(can_read(document_restreint, "bob", [], User.Role.EMPLOYEE), True)
 
     def test_scope_restricted(self):
-        self.assertEqual(can_read(document_restreint, "alice", []), False)
+        self.assertEqual(can_read(document_restreint, "alice", [], User.Role.EMPLOYEE), False)
 
     def test_allowed_can_read(self):
-        self.assertEqual(can_read(document_restreint, "anto", ["engineering"]), True)
+        self.assertEqual(can_read(document_restreint, "anto", ["engineering"], User.Role.EMPLOYEE), True)
 
     def test_allowed_restricted(self):
-        self.assertEqual(can_read(document_restreint, "george", ["RH"]), True)
+        self.assertEqual(can_read(document_restreint, "george", ["RH"], User.Role.EMPLOYEE), True)
 
     def test_document_for_all(self):
         document_public = {"access_scope": "all", "owner": "bob", "allowed": []}
-        self.assertEqual(can_read(document_public, "Marie", []), True)
+        self.assertEqual(can_read(document_public, "Marie", [], User.Role.EMPLOYEE), True)
 
     def test_multiple_department(self):
-        self.assertEqual(can_read(document_restreint, "julie", ["RH", "engineering"]), True)
+        self.assertEqual(can_read(document_restreint, "julie", ["RH", "engineering"], User.Role.EMPLOYEE), True)
 
     def test_documents_engineering(self):
         documents = [document_all, document_sales, document_engineering]
         self.assertEqual(
-            readable_documents(documents, "alice", ["engineering"]),
+            readable_documents(documents, "alice", ["engineering"], User.Role.EMPLOYEE),
             [document_all, document_engineering],
         )
 
     def test_documents_sales(self):
         documents = [document_all, document_sales, document_engineering]
         self.assertEqual(
-            readable_documents(documents, "alice", ["sales"]),
+            readable_documents(documents, "alice", ["sales"], User.Role.EMPLOYEE),
             [document_all, document_sales],
         )
+
+    def test_pending_cannot_read_all(self):
+        self.assertEqual(can_read(document_all, "alice", [], User.Role.PENDING), False)
+
+    def test_guest_cannot_read_all(self):
+        self.assertEqual(can_read(document_all, "alice", [], User.Role.GUEST), False)
+
+    def test_guest_can_read_shared(self):
+        self.assertEqual(can_read(document_restreint, "george", [], User.Role.GUEST), True)
+
+    def test_guest_cannot_read_departement(self):
+        self.assertEqual(can_read(document_engineering, "alice", ["engineering"], User.Role.GUEST), False)
 
 
 class RegisterViwesTests(TestCase):
@@ -285,7 +297,6 @@ class RegisterViwesTests(TestCase):
         self.assertEqual(user.is_admin, False)
 
 
-
 class PasswordLoginViewsTest(TestCase):
     def test_connect_with_email(self):
         User.objects.create_user(username="alice@test.ch", email="alice@test.ch", password="Lausanne-Velo-42!")
@@ -360,6 +371,7 @@ class ConnectMicrosoft(TestCase):
         self.assertEqual(response["Location"], "/")
         self.assertEqual(User.objects.count(), 2)
         self.assertIsNone(User.objects.get(microsoft_oid=jeton_sans_email_1["userinfo"]["oid"]).email)
+
 
 class LinkMicrosoftTests(TestCase):
     def setUp(self):
