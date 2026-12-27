@@ -34,8 +34,8 @@ class AdminLog(models.Model):
     admin = models.ForeignKey(User, on_delete=models.PROTECT, related_name="admin_actions")
     target = models.ForeignKey(User, on_delete=models.PROTECT, related_name="admin_changes")
     field = models.CharField(max_length=50)
-    old_value = models.CharField(max_length=50)
-    new_value = models.CharField(max_length=50)
+    old_value = models.CharField()
+    new_value = models.CharField()
     created_at = models.DateTimeField(auto_now_add=True)
 
 class Department(models.Model):

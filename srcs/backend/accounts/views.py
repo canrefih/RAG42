@@ -156,6 +156,7 @@ def admin_update_user(request, user_id):
     role = data.get("role", target.role)
     level  = data.get("level", target.level)
     is_admin = data.get("is_admin", target.is_admin)
+    departments = None
 
     if role not in User.Role.values:
         return JsonResponse({"error" : "invalid role"}, status=400)
@@ -167,7 +168,13 @@ def admin_update_user(request, user_id):
         return JsonResponse({"error": "only employees can be admin"}, status=400)
     if is_admin and not target.is_admin and User.objects.filter(is_admin=True).count() >= 2:
         return JsonResponse({"error": "two admins maximum"}, status=409)
-
+    if "departments" in data:
+        ids = data["departments"]
+        if not isinstance(ids, list) or not all (isinstance(i, int) for i in ids):
+            return JsonResponse({"error": "invalid departments"}, status=400)
+        departments = set(Department.objects.filter(id__in=ids))
+        if len(departments) != len(set(ids)):
+            return JsonResponse({"error": "invalid departments"}, status=400)
 
     if role != target.role:
         AdminLog.objects.create(admin=request.user, target=target, field="role", old_value=target.role, new_value=role)
@@ -178,6 +185,13 @@ def admin_update_user(request, user_id):
     if is_admin != target.is_admin:
         AdminLog.objects.create(admin=request.user, target=target, field="is_admin", old_value=str(target.is_admin), new_value=str(is_admin))
         target.is_admin = is_admin
+    if departments is not None:
+        old_names = sorted(d.name for d in target.departments.all())
+        new_names = sorted(d.name for d in departments)
+        if old_names != new_names:
+            AdminLog.objects.create(admin=request.user, target=target, field="departments", old_value=", ".join(old_names), new_value=", ".join(new_names))
+            target.departments.set(departments)
+
 
     target.save()
     return JsonResponse({"user_id" : target.id, "role": target.role, "level": target.level, "is_admin": target.is_admin})
@@ -214,7 +228,7 @@ def admin_departments(request):
     name = data.get("name")
     if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
         return JsonResponse({"error": "invalid name"}, status=400)
-    name = name.strip() #strop remouve space before and after words
+    name = name.strip() #strip remove space before and after words
     if Department.objects.filter(name__iexact=name).exists(): #iexact ignore uppercase
         return JsonResponse({"error": "department already exists"}, status=409)
     department = Department.objects.create(name=name)
