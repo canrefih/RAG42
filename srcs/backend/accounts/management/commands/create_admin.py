@@ -8,7 +8,7 @@ from accounts.models import User
 
 
 class Command(BaseCommand):
-    help = "Crée le premier admin"
+    help = "Create first admin"
 
     def handle(self, *args, **options):
         email = input("Admin email : ")

@@ -131,5 +131,10 @@ def admin_update_user(request, user_id):
         return JsonResponse({"authenticated" : True,
                              "error" : "admin only"},
                              status=403)
-    return JsonResponse({"user_id" : user_id}) #TODO See if lock are ok or not
+    target = User.objects.filter(id=user_id).first()
+    if target is None:
+        return JsonResponse({"error" : "user not found"},status=404)
+    if target == request.user:
+        return JsonResponse({"error" : "cannot modify your own account"},status=403)
+    return JsonResponse({"user_id" : user_id})
 

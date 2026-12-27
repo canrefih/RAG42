@@ -469,10 +469,22 @@ class AdminUpdateUserTests(TestCase):
 
     def test_non_admin_is_refused(self):
         self.client.force_login(self.julie)
-        response = self.client.post(self.url)
+        response = self.client.post(f"/api/admin/users/{self.admin.id}/")
         self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"], "admin only")
 
     def test_admin_is_allow(self):
         self.client.force_login(self.admin)
         response = self.client.post(self.url)
         self.assertEqual(response.status_code, 200)
+
+    def test_unknown_user(self):
+        self.client.force_login(self.admin)
+        response = self.client.post("/api/admin/users/99999/")
+        self.assertEqual(response.status_code, 404)
+
+    def test_admin_cannot_modifiy_himself(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(f"/api/admin/users/{self.admin.id}/")
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"], "cannot modify your own account")
