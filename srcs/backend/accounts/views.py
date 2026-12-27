@@ -1,8 +1,8 @@
 from django.http import JsonResponse
-from django.views.decorators.http import require_safe, require_POST
+from django.views.decorators.http import require_safe, require_POST, require_http_methods
 from django.urls import reverse
 from .oauth import oauth
-from .models import User, Company, AdminLog
+from .models import User, Company, AdminLog, Department
 from django.contrib.auth import login, logout, authenticate
 from django.shortcuts import redirect
 from authlib.integrations.base_client import OAuthError
@@ -126,8 +126,7 @@ def password_login(request):
     return JsonResponse({"authenticated": True},status=200)
 
 
-@require_POST
-def admin_update_user(request, user_id):
+def admin_error(request):
     if not request.user.is_authenticated:
         return JsonResponse({"authenticated" : False,
                              "error" : "not authenticated"},
@@ -136,6 +135,14 @@ def admin_update_user(request, user_id):
         return JsonResponse({"authenticated" : True,
                              "error" : "admin only"},
                              status=403)
+    return None
+
+
+@require_POST
+def admin_update_user(request, user_id):
+    error = admin_error(request)
+    if error is not None:
+        return error
     target = User.objects.filter(id=user_id).first()
     if target is None:
         return JsonResponse({"error" : "user not found"},status=404)
@@ -177,14 +184,9 @@ def admin_update_user(request, user_id):
 
 @require_safe
 def admin_list_users(request):
-    if not request.user.is_authenticated:
-        return JsonResponse({"authenticated" : False,
-                             "error" : "not authenticated"},
-                             status=401)
-    if not request.user.is_admin:
-        return JsonResponse({"authenticated" : True,
-                             "error" : "admin only"},
-                             status=403)
+    error = admin_error(request)
+    if error is not None:
+        return error
     users = []
     for user in User.objects.order_by("id"):
         users.append({"id": user.id,
@@ -194,3 +196,29 @@ def admin_list_users(request):
                       "level": user.level,
                       "is_admin": user.is_admin})
     return JsonResponse({"users": users})
+
+@require_http_methods(["GET", "POST"])
+def admin_departments(request):
+    error = admin_error(request)
+    if error is not None:
+        return error
+    if request.method == "GET":
+        departments = []
+        for department in Department.objects.order_by("name"):
+           departments.append({"id": department.id, "name": department.name})
+        return JsonResponse({"departments": departments})
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error": "invalid JSON"}, status=400)
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 100:
+        return JsonResponse({"error": "invalid name"}, status=400)
+    name = name.strip() #strop remouve space before and after words
+    if Department.objects.filter(name__iexact=name).exists(): #iexact ignore uppercase
+        return JsonResponse({"error": "department already exists"}, status=409)
+    department = Department.objects.create(name=name)
+    return JsonResponse({"id":department.id, "name": department.name}, status=201)
+
+
+

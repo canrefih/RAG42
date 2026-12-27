@@ -22,6 +22,7 @@ class User(AbstractUser):
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.PENDING)
     level = models.PositiveSmallIntegerField(choices=Level.choices, default=Level.MEMBER)
     is_admin = models.BooleanField(default=False)
+    departments = models.ManyToManyField("Department", blank=True, related_name="members")
 
 class Company(models.Model):
     name = models.CharField(max_length=200)
@@ -36,3 +37,8 @@ class AdminLog(models.Model):
     old_value = models.CharField(max_length=50)
     new_value = models.CharField(max_length=50)
     created_at = models.DateTimeField(auto_now_add=True)
+
+class Department(models.Model):
+    name = models.CharField(max_length=100, unique=True)
+    def __str__(self):
+        return self.name

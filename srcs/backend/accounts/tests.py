@@ -1,5 +1,5 @@
 from django.test import TestCase
-from .models import User, Company, AdminLog
+from .models import User, Company, AdminLog, Department
 from unittest.mock import patch
 from django.test import Client, SimpleTestCase
 from .permissions import can_read, readable_documents
@@ -655,3 +655,75 @@ class AdminListUsersTests(TestCase):
         self.client.force_login(self.admin)
         response = self.client.post("/api/admin/users/")
         self.assertEqual(response.status_code, 405)
+
+
+class AdminDepartmentsTests(TestCase):
+    url = "/api/admin/departments/"
+
+    def setUp(self):
+        self.admin = User.objects.create_user(username="marc", email="marc@test.com",
+                                              role=User.Role.EMPLOYEE, is_admin=True)
+        self.julie = User.objects.create_user(username="julie", email="julie@test.com",
+                                              role=User.Role.EMPLOYEE)
+
+    def create(self, name):
+        return self.client.post(self.url, data={"name": name}, content_type="application/json")
+
+    def test_anonymous_is_refused(self):
+        self.assertEqual(self.client.get(self.url).status_code, 401)
+        self.assertEqual(self.create("RH").status_code, 401)
+        self.assertEqual(Department.objects.count(), 0)
+
+    def test_non_admin_is_refused(self):
+        self.client.force_login(self.julie)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.create("RH").status_code, 403)
+        self.assertEqual(Department.objects.count(), 0)
+
+    def test_list_is_sorted_by_name(self):
+        sales = Department.objects.create(name="Sales")
+        rh = Department.objects.create(name="RH")
+        self.client.force_login(self.admin)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"departments": [
+            {"id": rh.id, "name": "RH"},
+            {"id": sales.id, "name": "Sales"},
+        ]})
+
+    def test_create_department_without_extra_spaces(self):
+        self.client.force_login(self.admin)
+        response = self.create("  RH ")
+        self.assertEqual(response.status_code, 201)
+        department = Department.objects.get()
+        self.assertEqual(department.name, "RH")
+        self.assertEqual(response.json(), {"id": department.id, "name": "RH"})
+
+    def test_same_name_is_refused_even_in_lowercase(self):
+        Department.objects.create(name="RH")
+        self.client.force_login(self.admin)
+        for name in ["RH", "rh", " Rh "]:
+            with self.subTest(name=name):
+                response = self.create(name)
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(response.json()["error"], "department already exists")
+        self.assertEqual(Department.objects.count(), 1)
+
+    def test_invalid_names_are_refused(self):
+        self.client.force_login(self.admin)
+        for name in ["", "   ", None, 42, "x" * 101]:
+            with self.subTest(name=name):
+                response = self.create(name)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"], "invalid name")
+        self.assertEqual(Department.objects.count(), 0)
+
+    def test_name_of_100_characters_is_accepted(self):
+        self.client.force_login(self.admin)
+        self.assertEqual(self.create("x" * 100).status_code, 201)
+
+    def test_invalid_json(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data="pas du json", content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "invalid JSON")

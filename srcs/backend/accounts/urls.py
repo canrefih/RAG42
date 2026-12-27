@@ -1,5 +1,5 @@
 from django.urls import path
-from .views import me, oidc_callback, oidc_login, oidc_logout, register, password_login, admin_update_user, admin_list_users
+from .views import me, oidc_callback, oidc_login, oidc_logout, register, password_login, admin_update_user, admin_list_users, admin_departments
 
 
 
@@ -12,4 +12,5 @@ urlpatterns = [
     path("auth/password_login/", password_login, name="password-login"),
     path("admin/users/<int:user_id>/", admin_update_user, name="admin_update_user"),
     path("admin/users/", admin_list_users, name="admin-list-users"),
+    path("admin/departments/", admin_departments, name="admin-departments"),
 ]
