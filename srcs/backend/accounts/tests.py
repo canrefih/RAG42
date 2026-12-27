@@ -699,6 +699,8 @@ class AdminListUsersTests(TestCase):
                                               first_name="Julie", last_name="Martin",
                                               password="Lausanne-Velo-42!",
                                               role=User.Role.GUEST, level=User.Level.MANAGER)
+        self.rh = Department.objects.create(name="RH")
+        self.finance = Department.objects.create(name="Finance")
 
     # A visitor is refused and gets no list.
     def test_anonymous_is_refused(self):
@@ -715,16 +717,26 @@ class AdminListUsersTests(TestCase):
 
     # The admin sees everybody, with exactly the expected fields.
     def test_admin_sees_every_user_with_exact_fields(self):
+        self.admin.departments.set([self.rh, self.finance])
+        self.julie.departments.set([self.rh])
         # exact comparison: a missing user, a missing field or a leaked field (password...) fails
         self.client.force_login(self.admin)
         response = self.client.get("/api/admin/users/")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"users": [
             {"id": self.admin.id, "email": "marc@test.com", "name": "Marc Dupont",
-             "role": "employee", "level": 1, "is_admin": True},
+             "role": "employee", "level": 1, "is_admin": True,
+             "departments": [{"id": self.finance.id, "name": "Finance"}, {"id": self.rh.id, "name": "RH"}]},
             {"id": self.julie.id, "email": "julie@test.com", "name": "Julie Martin",
-             "role": "guest", "level": 2, "is_admin": False},
+             "role": "guest", "level": 2, "is_admin": False,
+             "departments": [{"id": self.rh.id, "name": "RH"}]},
         ]})
+
+    # Someone without any department gets an empty list.
+    def test_user_without_department(self):
+        self.client.force_login(self.admin)
+        response = self.client.get("/api/admin/users/")
+        self.assertEqual([user["departments"] for user in response.json()["users"]], [[], []])
 
     # Modifying someone does not move them in the list.
     def test_order_does_not_change_after_update(self):

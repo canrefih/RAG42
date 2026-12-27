@@ -203,12 +203,16 @@ def admin_list_users(request):
         return error
     users = []
     for user in User.objects.order_by("id"):
+        departments = []
+        for d in user.departments.order_by("name"):
+            departments.append({"id": d.id, "name": d.name})
         users.append({"id": user.id,
                       "email": user.email,
                       "name": user.get_full_name(),
                       "role": user.role,
                       "level": user.level,
-                      "is_admin": user.is_admin})
+                      "is_admin": user.is_admin,
+                      "departments": departments})
     return JsonResponse({"users": users})
 
 @require_http_methods(["GET", "POST"])
