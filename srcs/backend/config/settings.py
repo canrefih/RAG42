@@ -18,6 +18,7 @@ INSTALLED_APPS = [
     "django.contrib.auth", #give USER GROUP and PERMISSION
     "django.contrib.sessions", #User Session reminder
     "accounts", #Model table user
+    "documents", #Model table documents
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

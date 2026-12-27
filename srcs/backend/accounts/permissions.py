@@ -1,6 +1,7 @@
 from .models import User
 
 
+
 def can_read(document, employee, departments, role, level):
     if role not in (User.Role.GUEST, User.Role.EMPLOYEE):
         return False
