@@ -2,7 +2,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_safe, require_POST
 from django.urls import reverse
 from .oauth import oauth
-from .models import User, Company
+from .models import User, Company, AdminLog
 from django.contrib.auth import login, logout, authenticate
 from django.shortcuts import redirect
 from authlib.integrations.base_client import OAuthError
@@ -41,15 +41,18 @@ def oidc_callback(request):
         token = oauth.oidc.authorize_access_token(request)
     except OAuthError:
         return redirect("/?login_error=1")
+
     claims = token["userinfo"]
     oid = claims["oid"]
     tid = claims.get("tid") # .get: missing claim -> None -> refused below, no crash
     company = Company.objects.first()
     expected_tid = None
+
     if company is not None:
         expected_tid = str(company.tenant_id)
     if tid is None or expected_tid is None or tid.lower() != expected_tid.lower():
         return redirect("/?login_error=wrong_tenant") # fail closed: no company configured = nobody gets in
+
     user = User.objects.filter(microsoft_oid=oid).first()
     if request.user.is_authenticated:
         if user is not None and user != request.user:
@@ -58,6 +61,7 @@ def oidc_callback(request):
         request.user.microsoft_tid = tid
         request.user.save()
         return redirect("/?link=ok")
+
     email = claims.get("email")
     if user is None:
         if email and User.objects.filter(email=email).exists(): #skip case if no microsoft mail is given and get double ""
@@ -70,6 +74,7 @@ def oidc_callback(request):
             microsoft_tid=tid,
             )
             user.set_unusable_password()
+
     user.first_name = claims.get("given_name", "")
     user.last_name = claims.get("family_name", "")
     user.save()
@@ -136,5 +141,56 @@ def admin_update_user(request, user_id):
         return JsonResponse({"error" : "user not found"},status=404)
     if target == request.user:
         return JsonResponse({"error" : "cannot modify your own account"},status=403)
-    return JsonResponse({"user_id" : user_id})
+    try:
+        data = json.loads(request.body)
+    except json.JSONDecodeError:
+        return JsonResponse({"error" : "invalid JSON"}, status=400)
 
+    role = data.get("role", target.role)
+    level  = data.get("level", target.level)
+    is_admin = data.get("is_admin", target.is_admin)
+
+    if role not in User.Role.values:
+        return JsonResponse({"error" : "invalid role"}, status=400)
+    if level not in User.Level.values:
+        return JsonResponse({"error" : "invalid level"}, status=400)
+    if not isinstance(is_admin, bool):
+        return JsonResponse({"error": "invalid is_admin"}, status=400)
+    if is_admin and role != User.Role.EMPLOYEE:
+        return JsonResponse({"error": "only employees can be admin"}, status=400)
+    if is_admin and not target.is_admin and User.objects.filter(is_admin=True).count() >= 2:
+        return JsonResponse({"error": "two admins maximum"}, status=409)
+
+
+    if role != target.role:
+        AdminLog.objects.create(admin=request.user, target=target, field="role", old_value=target.role, new_value=role)
+        target.role = role
+    if level != target.level:
+        AdminLog.objects.create(admin=request.user, target=target, field="level", old_value=str(target.level), new_value=str(level))
+        target.level = level
+    if is_admin != target.is_admin:
+        AdminLog.objects.create(admin=request.user, target=target, field="is_admin", old_value=str(target.is_admin), new_value=str(is_admin))
+        target.is_admin = is_admin
+
+    target.save()
+    return JsonResponse({"user_id" : target.id, "role": target.role, "level": target.level, "is_admin": target.is_admin})
+
+@require_safe
+def admin_list_users(request):
+    if not request.user.is_authenticated:
+        return JsonResponse({"authenticated" : False,
+                             "error" : "not authenticated"},
+                             status=401)
+    if not request.user.is_admin:
+        return JsonResponse({"authenticated" : True,
+                             "error" : "admin only"},
+                             status=403)
+    users = []
+    for user in User.objects.order_by("id"):
+        users.append({"id": user.id,
+                      "email": user.email,
+                      "name": user.get_full_name(),
+                      "role": user.role,
+                      "level": user.level,
+                      "is_admin": user.is_admin})
+    return JsonResponse({"users": users})

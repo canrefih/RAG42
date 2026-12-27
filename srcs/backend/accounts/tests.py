@@ -1,5 +1,5 @@
 from django.test import TestCase
-from .models import User, Company, AbstractUser
+from .models import User, Company, AdminLog
 from unittest.mock import patch
 from django.test import Client, SimpleTestCase
 from .permissions import can_read, readable_documents
@@ -475,7 +475,7 @@ class AdminUpdateUserTests(TestCase):
 
     def test_admin_is_allow(self):
         self.client.force_login(self.admin)
-        response = self.client.post(self.url)
+        response = self.client.post(self.url, data={}, content_type="application/json")
         self.assertEqual(response.status_code, 200)
 
     def test_unknown_user(self):
@@ -488,3 +488,170 @@ class AdminUpdateUserTests(TestCase):
         response = self.client.post(f"/api/admin/users/{self.admin.id}/")
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["error"], "cannot modify your own account")
+
+    def test_admin_changes_level(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"level": 3}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.level, User.Level.DIRECTION)
+        self.assertEqual(self.julie.role, User.Role.EMPLOYEE)
+        log = AdminLog.objects.get()
+        self.assertEqual(log.admin, self.admin)
+        self.assertEqual(log.target, self.julie)
+        self.assertEqual((log.field, log.old_value, log.new_value), ("level", "1", "3"))
+
+    def test_admin_changes_role(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"role": "guest"}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.role, User.Role.GUEST)
+        self.assertEqual(self.julie.level, User.Level.MEMBER)
+        log = AdminLog.objects.get()
+        self.assertEqual(log.admin, self.admin)
+        self.assertEqual(log.target, self.julie)
+        self.assertEqual((log.field, log.old_value, log.new_value), ("role", "employee", "guest"))
+
+    def test_invalid_role(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"role": "chef"}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.role, User.Role.EMPLOYEE)
+        self.assertEqual(AdminLog.objects.count(), 0)
+
+    def test_invalid_level_changes_nothing(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"role": "guest", "level": 12}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.role, User.Role.EMPLOYEE)
+        self.assertEqual(self.julie.level, User.Level.MEMBER)
+        self.assertEqual(AdminLog.objects.count(), 0)
+
+    def test_same_values_are_not_logged(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"role": "employee", "level": 1}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(AdminLog.objects.count(), 0)
+
+    def test_admin_names_second_admin(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"is_admin": True}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["is_admin"], True)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.is_admin, True)
+        log = AdminLog.objects.get()
+        self.assertEqual(log.admin, self.admin)
+        self.assertEqual(log.target, self.julie)
+        self.assertEqual((log.field, log.old_value, log.new_value), ("is_admin", "False", "True"))
+
+    def test_admin_removes_other_admin(self):
+        self.julie.is_admin = True
+        self.julie.save()
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"is_admin": False}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.is_admin, False)
+        log = AdminLog.objects.get()
+        self.assertEqual((log.field, log.old_value, log.new_value), ("is_admin", "True", "False"))
+
+    def test_invalid_is_admin_changes_nothing(self):
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"level": 3, "is_admin": "oui"}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.level, User.Level.MEMBER)
+        self.assertEqual(self.julie.is_admin, False)
+        self.assertEqual(AdminLog.objects.count(), 0)
+
+    def test_guest_cannot_become_admin(self):
+        self.julie.role = User.Role.GUEST
+        self.julie.save()
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"is_admin": True}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "only employees can be admin")
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.is_admin, False)
+
+    def test_admin_cannot_become_guest(self):
+        self.julie.is_admin = True
+        self.julie.save()
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"role": "guest"}, content_type="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "only employees can be admin")
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.role, User.Role.EMPLOYEE)
+        self.assertEqual(AdminLog.objects.count(), 0)
+
+    def test_third_admin_is_refused(self):
+        User.objects.create_user(username="paul", email="paul@test.com", role=User.Role.EMPLOYEE, is_admin=True)
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"is_admin": True}, content_type="application/json")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"], "two admins maximum")
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.is_admin, False)
+        self.assertEqual(AdminLog.objects.count(), 0)
+
+    def test_second_admin_can_still_be_modified(self):
+        self.julie.is_admin = True
+        self.julie.save()
+        self.client.force_login(self.admin)
+        response = self.client.post(self.url, data={"level": 3}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.julie.refresh_from_db()
+        self.assertEqual(self.julie.level, User.Level.DIRECTION)
+        self.assertEqual(self.julie.is_admin, True)
+
+
+class AdminListUsersTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(username="marc", email="marc@test.com",
+                                              first_name="Marc", last_name="Dupont",
+                                              role=User.Role.EMPLOYEE, is_admin=True)
+        self.julie = User.objects.create_user(username="julie", email="julie@test.com",
+                                              first_name="Julie", last_name="Martin",
+                                              password="Lausanne-Velo-42!",
+                                              role=User.Role.GUEST, level=User.Level.MANAGER)
+
+    def test_anonymous_is_refused(self):
+        response = self.client.get("/api/admin/users/")
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn("users", response.json())
+
+    def test_non_admin_is_refused(self):
+        self.client.force_login(self.julie)
+        response = self.client.get("/api/admin/users/")
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn("users", response.json())
+
+    def test_admin_sees_every_user_with_exact_fields(self):
+        # exact comparison: a missing user, a missing field or a leaked field (password...) fails
+        self.client.force_login(self.admin)
+        response = self.client.get("/api/admin/users/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"users": [
+            {"id": self.admin.id, "email": "marc@test.com", "name": "Marc Dupont",
+             "role": "employee", "level": 1, "is_admin": True},
+            {"id": self.julie.id, "email": "julie@test.com", "name": "Julie Martin",
+             "role": "guest", "level": 2, "is_admin": False},
+        ]})
+
+    def test_order_does_not_change_after_update(self):
+        self.admin.level = User.Level.DIRECTION
+        self.admin.save()
+        self.client.force_login(self.admin)
+        response = self.client.get("/api/admin/users/")
+        ids = [user["id"] for user in response.json()["users"]]
+        self.assertEqual(ids, [self.admin.id, self.julie.id])
+
+    def test_post_is_not_allowed(self):
+        self.client.force_login(self.admin)
+        response = self.client.post("/api/admin/users/")
+        self.assertEqual(response.status_code, 405)
